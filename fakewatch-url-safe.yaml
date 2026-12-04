@@ -1,0 +1,133 @@
+version: "1"
+kind: miner
+id: 42420
+slug: fakewatch-url-safe
+protocol: generic
+name: FakeWatch Crypto Phishing and Impersonation Check
+description: >
+  Is this URL safe, or a fake of a crypto project? FakeWatch (fakewatch.pro) monitors crypto
+  brands for impersonation and answers from its own database, with no live fetch of the URL, so
+  answers are fast and do not touch the site. It checks the host and its registrable domain
+  against public crypto phishing lists (MetaMask eth-phishing-detect, ScamSniffer,
+  Phishing.Database), matched to the crypto project each fake imitates. It also knows the official
+  domains of tracked crypto projects, so it can say "this is the official site of X" or
+  "this name imitates X, whose official domain is y" for lookalike, typo and homoglyph domains
+  that are not on any list yet. Verdict is Safe, Suspicious, Malicious or Unknown; Unknown is
+  returned honestly when a host is on no list, imitates no tracked brand and is not a known
+  popular site. detections counts the independent phishing lists that flag the host.
+base_url: https://fakewatch.pro
+
+docs:
+  website: https://fakewatch.pro
+  documentation: https://fakewatch.pro/tools/url-check-api
+  twitter: https://x.com/FakeWatchPro
+
+limitations:
+  - code: MAX_PARAM_LENGTH
+    message: url must be at most 2048 characters. A bare host such as example.com works too.
+    param: url
+    property: length
+    value_num: 2048
+    operator: lte
+
+errors:
+  message_path: error.message
+  code_path: error.code
+
+rate_limit_per_sec: 10
+cache_ttl_sec: 300
+circuit_threshold: 5
+circuit_cooldown_seconds: 30
+
+input_schema:
+  type: object
+  required: [url]
+  properties:
+    url:
+      type: string
+      description: >
+        Absolute http or https URL to check, for example https://app.uniswap.org/swap.
+        A bare host (uniswap-airdrop.com) works too. Only the host is checked; path and query
+        are ignored.
+
+output_schema:
+  type: object
+  properties:
+    url:
+      type: string
+      description: The URL as received.
+    host:
+      type: string
+      description: Lowercase ASCII (punycode) host that was checked.
+    verdict:
+      type: string
+      enum: [Safe, Suspicious, Malicious, Unknown]
+      description: >
+        Malicious - the host or a parent domain is on a public phishing list.
+        Suspicious - the name imitates a tracked crypto brand and is not one of its official
+        domains. Safe - an official domain of a tracked project, or a long-standing popular site
+        with no flags. Unknown - no evidence either way.
+    safe:
+      type: [boolean, "null"]
+      description: true when verdict is Safe, false when Suspicious or Malicious, null when Unknown.
+    detections:
+      type: integer
+      description: Number of independent phishing lists flagging the host (0 unless Malicious).
+    sources:
+      type: array
+      items: { type: string }
+      description: Names of the lists that flag the host - metamask, scamsniffer, phishingdb.
+    brand:
+      type: [string, "null"]
+      description: The crypto project the host belongs to or imitates, when known.
+    official_domains:
+      type: array
+      items: { type: string }
+      description: Official domains of that project, from the FakeWatch directory.
+    confidence:
+      type: number
+      description: 0 to 1. 0.95 phishing list match, 0.9 official domain, 0.7 lookalike, 0.6 popular site, 0.3 Unknown.
+    summary:
+      type: string
+      description: One or two sentences with the verdict and the evidence behind it.
+    checked_at:
+      type: string
+      description: ISO 8601 UTC time of the answer. Lists are refreshed several times a day.
+
+endpoints:
+  - path: /url-safe
+    external_path: /api/v1/url-safe
+    method: GET
+    description: >
+      Safety and crypto-impersonation verdict for one URL, passed as ?url=. Answers from the
+      FakeWatch database only (phishing lists, fakes matched to brands, official domains of tracked
+      crypto projects, lookalike matching); it never opens the URL. Typical server time 100-150 ms.
+    intents: [URL_SAFE_GENERAL]
+    params:
+      query:
+        required:
+          - name: url
+            type: string
+            intents: ["*"]
+            description: >
+              The URL or bare host to check, up to 2048 characters, for example
+              https://app.uniswap.org or uniswap-airdrop.com. Send only the URL, not the
+              whole question.
+
+intent_mapping:
+  URL_SAFE_GENERAL:
+    endpoint: /url-safe
+    input:
+      url: { from: url, how: "The URL or host exactly as the user wrote it." }
+    output:
+      url: { path: url }
+      verdict: { path: verdict }
+      detections: { path: detections }
+      summary: { path: summary }
+semantics:
+  signal_mapping:
+    confidence_field: confidence
+    label_field: verdict
+    reason_field: summary
+  supported_intents:
+    - URL_SAFE_GENERAL
